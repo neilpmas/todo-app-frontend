@@ -99,10 +99,41 @@ function buildApp(env: Env) {
 
   // Applies to every response, auth routes included -- bezzie's own routes
   // further tighten frame-ancestors on top of whatever's already set here.
+  //
+  // cspContributions() needs Auth0's discovery document. If Auth0 is down (or
+  // slow) it throws, and without the catch every route -- /api/* and the
+  // static-asset fallthrough alike -- became a 500. Fall back to the base
+  // policy instead: it is stricter (no IdP form-action), so the only thing
+  // that can't work during the outage is the redirect to Auth0, which can't
+  // work anyway.
   app.use('*', async (c, next) => {
-    const contributions = await auth.cspContributions()
+    let contributions: Record<string, string[]> = {}
+    try {
+      contributions = await auth.cspContributions()
+    } catch (err) {
+      log.warn('csp contributions unavailable, using the base policy', {
+        requestId: c.var.requestId,
+        error: err instanceof Error ? err.message : String(err),
+      })
+    }
     c.header('Content-Security-Policy', buildCsp(contributions))
     await next()
+  })
+
+  // bezzie answers an expired session (past its absolute lifetime) with a 302
+  // to /auth/login, for every route. A fetch() follows that redirect on to
+  // Auth0, cross-origin, and fails as an opaque network error -- the web never
+  // sees a 401 and shows a blank page. For the JSON API, turn any redirect from
+  // the auth middleware into the 401 the web already handles. Registered before
+  // auth.middleware(), so it wraps it and sees its response on the way out
+  // (bezzie doesn't call next() when it redirects).
+  app.use('/api/*', async (c, next) => {
+    await next()
+    if (c.res.status >= 300 && c.res.status < 400) {
+      c.res = c.json({ error: 'Unauthenticated' }, 401)
+      // Assigning c.res keeps the old response's headers; drop the redirect's.
+      c.res.headers.delete('Location')
+    }
   })
 
   // Auth runs first so the limiter below sees c.var.user and keys on the user's
@@ -128,6 +159,18 @@ function buildApp(env: Env) {
           return c.json({ error: 'Permission Denied' }, 403)
         case Code.Unauthenticated:
           return c.json({ error: 'Unauthenticated' }, 401)
+        // The backend scales to zero: a cold start, a deploy or a migration
+        // (the backend's migration gate answers Unavailable) is expected and
+        // short. Say so, rather than a 500 plus a Sentry event per request.
+        case Code.Unavailable:
+        case Code.DeadlineExceeded:
+          log.warn('backend unavailable', {
+            requestId: c.var.requestId,
+            connectErrorCode: err.code,
+            message: err.message,
+          })
+          c.header('Retry-After', '5')
+          return c.json({ error: 'Service Unavailable' }, 503)
       }
     }
     // Only reached for ConnectError codes not handled above (i.e. genuinely
