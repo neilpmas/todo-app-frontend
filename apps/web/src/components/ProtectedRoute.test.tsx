@@ -27,3 +27,23 @@ describe('ProtectedRoute', () => {
     expect(screen.getByText('secret')).toBeInTheDocument()
   })
 })
+
+describe('ProtectedRoute with the real useUser and Dashboard', () => {
+  it('fetches /api/me once, and the page gets the user from it', async () => {
+    vi.doUnmock('@/hooks/useUser')
+    vi.resetModules()
+    const { default: RealProtectedRoute } = await import('./ProtectedRoute')
+    const { useCurrentUser } = await import('@/hooks/useCurrentUser')
+    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ id: '1', name: 'Ada' }) }) as Response)
+    vi.stubGlobal('fetch', fetchMock)
+    function Page() {
+      return <p>Hello {useCurrentUser().name}</p>
+    }
+
+    render(<RealProtectedRoute><Page /></RealProtectedRoute>)
+
+    expect(await screen.findByText('Hello Ada')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    vi.unstubAllGlobals()
+  })
+})

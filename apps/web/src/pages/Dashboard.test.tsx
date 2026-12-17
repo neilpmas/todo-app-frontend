@@ -1,10 +1,9 @@
 import { render, screen } from '@testing-library/react'
 import { describe, it, expect, vi } from 'vitest'
 import Dashboard from './Dashboard'
-import { useUser } from '@/hooks/useUser'
+import { CurrentUserContext } from '@/hooks/useCurrentUser'
 import { useServerInfo } from '@/hooks/useServerInfo'
 
-vi.mock('@/hooks/useUser')
 vi.mock('@/hooks/useServerInfo')
 vi.mock('@/components/TodoList', () => ({
   TodoList: () => null,
@@ -12,15 +11,13 @@ vi.mock('@/components/TodoList', () => ({
 
 describe('Dashboard', () => {
   it('logs out via a POST form, not a GET link', () => {
-    vi.mocked(useUser).mockReturnValue({
-      user: { id: 'user-1', name: 'Test User', email: 'test@example.com' },
-      loading: false,
-      error: null,
-      retry: vi.fn(),
-    })
     vi.mocked(useServerInfo).mockReturnValue({ info: null, loading: true })
 
-    render(<Dashboard />)
+    render(
+      <CurrentUserContext.Provider value={{ id: 'user-1', name: 'Test User', email: 'test@example.com' }}>
+        <Dashboard />
+      </CurrentUserContext.Provider>,
+    )
 
     const logoutButton = screen.getByRole('button', { name: 'Logout' })
     const form = logoutButton.closest('form')

@@ -1,13 +1,14 @@
 import { ReactNode } from 'react'
 import { useUser } from '../hooks/useUser'
+import { CurrentUserContext } from '../hooks/useCurrentUser'
 import { Button, buttonVariants } from './ui/button'
 
 interface ProtectedRouteProps {
   children: ReactNode
 }
 
-// Note: Dashboard also calls useUser(), resulting in two /api/me fetches.
-// If that becomes a concern, lift user state into React Context.
+// The one place /api/me is fetched: pages inside read the user with
+// useCurrentUser(), so there is one request and one error state.
 export default function ProtectedRoute({ children }: ProtectedRouteProps) {
   const { user, loading, error, retry } = useUser()
 
@@ -33,5 +34,5 @@ export default function ProtectedRoute({ children }: ProtectedRouteProps) {
     )
   }
 
-  return <>{children}</>
+  return <CurrentUserContext.Provider value={user}>{children}</CurrentUserContext.Provider>
 }

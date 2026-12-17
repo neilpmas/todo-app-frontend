@@ -1,4 +1,4 @@
-import { useUser } from "@/hooks/useUser"
+import { useCurrentUser } from "@/hooks/useCurrentUser"
 import { useServerInfo } from "@/hooks/useServerInfo"
 import { Button } from "@/components/ui/button"
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card"
@@ -9,10 +9,8 @@ import { TodoList } from "@/components/TodoList"
  * Dashboard page
  */
 export default function Dashboard() {
-  const { user } = useUser()
+  const user = useCurrentUser()
   const { info, loading } = useServerInfo()
-
-  if (!user) return null
 
   const initials = user.name
     ? user.name.split(' ').map(n => n[0]).join('').toUpperCase()
