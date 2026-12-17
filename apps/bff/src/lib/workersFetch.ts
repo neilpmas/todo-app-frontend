@@ -20,16 +20,25 @@ const TRANSIENT_STATUSES = new Set([502, 503, 504])
 // doesn't bind, so its own deadline surfaces as Code.Canceled (a 500), not
 // Code.DeadlineExceeded (a 503).
 export async function workersFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  const { redirect, signal, ...rest } = init ?? {}
+  const { redirect, signal, headers: initHeaders, ...rest } = init ?? {}
   void redirect
+  const headers = new Headers(initHeaders)
   // x-request-id is already set by getTodoClient/getTransport callers on the
   // outgoing headers -- read it back here so this lower-level log line
   // correlates with the same request, not just the top-level one in index.ts.
-  const requestId = new Headers(init?.headers).get('x-request-id') ?? undefined
+  const requestId = headers.get('x-request-id') ?? undefined
+  // Tell the backend our deadline, as Connect's defaultTimeoutMs would have,
+  // so it stops work the BFF has already given up on.
+  if (!headers.has('connect-timeout-ms')) headers.set('connect-timeout-ms', String(BACKEND_TIMEOUT_MS))
   const timeout = AbortSignal.timeout(BACKEND_TIMEOUT_MS)
   let res: Response
+  let body: ArrayBuffer
   try {
-    res = await fetch(input, { ...rest, signal: signal ? AbortSignal.any([signal, timeout]) : timeout })
+    res = await fetch(input, { ...rest, headers, signal: signal ? AbortSignal.any([signal, timeout]) : timeout })
+    // Read the whole body under the same deadline: a backend that sends its
+    // headers and then stalls would otherwise fail later, inside Connect, as
+    // Canceled. Every RPC is unary, so the bodies are small.
+    body = await res.arrayBuffer()
   } catch (err) {
     if (timeout.aborted) {
       throw new ConnectError(`backend did not answer within ${BACKEND_TIMEOUT_MS} ms`, Code.DeadlineExceeded)
@@ -37,13 +46,11 @@ export async function workersFetch(input: RequestInfo | URL, init?: RequestInit)
     throw err
   }
   if (!res.ok) {
-    const cloned = res.clone()
-    const text = await cloned.text()
     const fields = {
       requestId,
       status: res.status,
       contentType: res.headers.get('content-type'),
-      body: text.slice(0, 500),
+      body: new TextDecoder().decode(body).slice(0, 500),
     }
     if (TRANSIENT_STATUSES.has(res.status)) {
       log.warn('backend fetch returned a transient non-ok response', fields)
@@ -51,5 +58,10 @@ export async function workersFetch(input: RequestInfo | URL, init?: RequestInit)
       log.error('backend fetch returned non-ok response', fields)
     }
   }
-  return res
+  // A 204 or 304 may not carry a body, even an empty one.
+  return new Response(body.byteLength > 0 ? body : null, {
+    status: res.status,
+    statusText: res.statusText,
+    headers: res.headers,
+  })
 }

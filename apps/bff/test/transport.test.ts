@@ -38,6 +38,72 @@ describe('workersFetch', () => {
     expect(BACKEND_TIMEOUT_MS).toBeGreaterThanOrEqual(20_000)
   })
 
+  it('turns a body that stalls after the headers into DeadlineExceeded', async () => {
+    const deadline = new AbortController()
+    vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal)
+    // Headers arrive, then the body never finishes; as real fetch does, the
+    // abort rejects the body read with the signal's reason. (A Response over
+    // an aborted JS stream leaks an unhandled rejection in the workerd test
+    // runtime, so the body is stubbed.)
+    vi.stubGlobal('fetch', vi.fn(async (_input: unknown, init?: RequestInit) => ({
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      arrayBuffer: () => new Promise<ArrayBuffer>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal!.reason))
+      }),
+    }) as unknown as Response))
+
+    const pending = workersFetch('https://backend.example.com/connect/x', { method: 'POST' }).catch((e: unknown) => e)
+    await new Promise((r) => setTimeout(r, 0))
+    deadline.abort(new DOMException('timed out', 'TimeoutError'))
+    const err = await pending
+
+    expect(err).toBeInstanceOf(ConnectError)
+    expect((err as ConnectError).code).toBe(Code.DeadlineExceeded)
+  })
+
+  it('returns the response with its status, headers and body intact', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { 'content-type': 'application/proto' } })))
+
+    const res = await workersFetch('https://backend.example.com/connect/x')
+
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type')).toBe('application/proto')
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]))
+  })
+
+  it('handles a response with no body', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 204 })))
+
+    const res = await workersFetch('https://backend.example.com/connect/x')
+
+    expect(res.status).toBe(204)
+    expect(await res.text()).toBe('')
+  })
+
+  it('tells the backend the deadline with Connect-Timeout-Ms, keeping the other headers', async () => {
+    const fetchMock = vi.fn(async () => new Response(''))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await workersFetch('https://backend.example.com/connect/x', { headers: { 'x-request-id': 'r1' } })
+
+    const sent = new Headers((fetchMock.mock.calls[0] as unknown as [unknown, RequestInit])[1].headers)
+    expect(sent.get('connect-timeout-ms')).toBe(String(BACKEND_TIMEOUT_MS))
+    expect(sent.get('x-request-id')).toBe('r1')
+  })
+
+  it('keeps a Connect-Timeout-Ms the caller set', async () => {
+    const fetchMock = vi.fn(async () => new Response(''))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await workersFetch('https://backend.example.com/connect/x', { headers: { 'connect-timeout-ms': '1000' } })
+
+    const sent = new Headers((fetchMock.mock.calls[0] as unknown as [unknown, RequestInit])[1].headers)
+    expect(sent.get('connect-timeout-ms')).toBe('1000')
+  })
+
   it("passes the caller's own abort through unchanged", async () => {
     vi.spyOn(AbortSignal, 'timeout').mockReturnValue(new AbortController().signal)
     vi.stubGlobal('fetch', hangingFetch())
