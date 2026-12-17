@@ -5,6 +5,7 @@ import { workersFetch } from './workersFetch'
 let cachedTransport: Transport | undefined
 let cachedBaseUrl: string | undefined
 
+// No defaultTimeoutMs: workersFetch enforces the backend timeout (see there).
 export function getTransport(baseUrl: string): Transport {
   if (!cachedTransport || cachedBaseUrl !== baseUrl) {
     cachedTransport = createConnectTransport({ baseUrl: `${baseUrl}/connect`, useBinaryFormat: true, fetch: workersFetch })

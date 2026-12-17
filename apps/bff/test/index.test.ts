@@ -118,6 +118,33 @@ describe('BFF Worker', () => {
     expect(response.status).toBe(401)
   })
 
+  it('returns 401, not a redirect, for /api/* once a session is past its absolute lifetime', async () => {
+    const ninetyOneDaysAgo = Math.floor(Date.now() / 1000) - 91 * 24 * 60 * 60
+    vi.mocked(TEST_ENV.SESSION_KV.get).mockImplementation(async (key: string, type?: string) => {
+      if (key !== 'session:old-session') return null
+      const session = {
+        _type: 'session',
+        accessToken: 'token-old',
+        expiresAt: Math.floor(Date.now() / 1000) + 3600,
+        createdAt: ninetyOneDaysAgo,
+        user: { sub: 'user-123' },
+      }
+      return type === 'json' ? session : JSON.stringify(session)
+    })
+    const ctx = { waitUntil: vi.fn(), passThroughOnException: vi.fn() } as unknown as ExecutionContext
+
+    const response = await worker.fetch(
+      new Request('https://test.example.com/api/todos', { headers: { Cookie: '__Host-session=old-session' } }),
+      TEST_ENV,
+      ctx,
+    )
+
+    // A 302 here would be followed by fetch() to Auth0 and fail as a network
+    // error in the web app; a 401 sends the user to sign in.
+    expect(response.status).toBe(401)
+    expect(response.headers.get('Location')).toBeNull()
+  })
+
   describe('CRUD /api/todos', () => {
     const sessionId = 'session-123'
     const accessToken = 'token-123'
@@ -212,6 +239,26 @@ describe('BFF Worker', () => {
       const response = await worker.fetch(request, TEST_ENV, ctx)
 
       expect(response.status).toBe(401)
+    })
+
+    it.each([
+      ['Unavailable', Code.Unavailable],
+      ['DeadlineExceeded', Code.DeadlineExceeded],
+    ])('GET /api/todos returns 503 with Retry-After on %s (a backend cold start or deploy)', async (_name, code) => {
+      const getTodos = vi.fn().mockRejectedValue(new ConnectError('backend starting', code))
+      vi.mocked(getTodoClient).mockReturnValue({
+        client: { getTodos } as unknown as Client<typeof TodosService>,
+        options: { headers: { authorization: `Bearer ${accessToken}`, 'x-request-id': 'req-1' } },
+      })
+
+      const request = new Request('https://test.example.com/api/todos', {
+        headers: { Cookie: `__Host-session=${sessionId}` },
+      })
+      const response = await worker.fetch(request, TEST_ENV, ctx)
+
+      expect(response.status).toBe(503)
+      expect(response.headers.get('Retry-After')).toBe('5')
+      expect(await response.json()).toEqual({ error: 'Service Unavailable' })
     })
 
     it('POST /api/todos creates a todo', async () => {
