@@ -15,6 +15,8 @@ describe('Dashboard', () => {
     vi.mocked(useUser).mockReturnValue({
       user: { id: 'user-1', name: 'Test User', email: 'test@example.com' },
       loading: false,
+      error: null,
+      retry: vi.fn(),
     })
     vi.mocked(useServerInfo).mockReturnValue({ info: null, loading: true })
 

@@ -1,5 +1,6 @@
 import { ReactNode } from 'react'
 import { useUser } from '../hooks/useUser'
+import { Button, buttonVariants } from './ui/button'
 
 interface ProtectedRouteProps {
   children: ReactNode
@@ -8,7 +9,7 @@ interface ProtectedRouteProps {
 // Note: Dashboard also calls useUser(), resulting in two /api/me fetches.
 // If that becomes a concern, lift user state into React Context.
 export default function ProtectedRoute({ children }: ProtectedRouteProps) {
-  const { user, loading } = useUser()
+  const { user, loading, error, retry } = useUser()
 
   if (loading) {
     return (
@@ -18,9 +19,18 @@ export default function ProtectedRoute({ children }: ProtectedRouteProps) {
     )
   }
 
-  if (!user) {
-    // useUser hook already handles redirect on 401, but as a fallback:
-    return null
+  if (error || !user) {
+    return (
+      <div role="alert" className="flex flex-col items-center justify-center min-h-screen gap-4">
+        <p>{error ?? 'Something went wrong loading your account.'}</p>
+        <div className="flex gap-2">
+          <Button onClick={retry}>Try again</Button>
+          <a href="/auth/login" className={buttonVariants({ variant: 'outline' })}>
+            Sign in again
+          </a>
+        </div>
+      </div>
+    )
   }
 
   return <>{children}</>
