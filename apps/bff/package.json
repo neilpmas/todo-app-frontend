@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "@connectrpc/connect": "^2.4.2",
-    "@connectrpc/connect-web": "^2.4.1",
+    "@connectrpc/connect-web": "^2.4.2",
     "@sentry/cloudflare": "^11.27.0",
     "@template/proto": "*",
     "bezzie": "^1.8.0",
