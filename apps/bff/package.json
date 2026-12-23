@@ -10,7 +10,7 @@
     "lint": "eslint src"
   },
   "dependencies": {
-    "@connectrpc/connect": "^2.4.1",
+    "@connectrpc/connect": "^2.4.2",
     "@connectrpc/connect-web": "^2.4.1",
     "@sentry/cloudflare": "^11.27.0",
     "@template/proto": "*",
