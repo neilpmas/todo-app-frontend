@@ -22,7 +22,7 @@
     "turbo": "^2.11.17",
     "typescript": "^6.0.3",
     "vitest": "^5.1.2",
-    "wrangler": "^4.173.1"
+    "wrangler": "^4.176.0"
   },
   "allowScripts": {
     "@bufbuild/buf@1.72.0": true,
