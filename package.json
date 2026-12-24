@@ -19,7 +19,7 @@
     "dev": "turbo dev"
   },
   "devDependencies": {
-    "turbo": "^2.11.14",
+    "turbo": "^2.11.17",
     "typescript": "^6.0.3",
     "vitest": "^5.1.2",
     "wrangler": "^4.173.1"
