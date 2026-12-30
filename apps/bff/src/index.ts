@@ -31,6 +31,10 @@ function buildCsp(contributions: Record<string, string[]>): string {
 
 // protobuf-es messages carry a $typeName field (and other internal shape) that
 // shouldn't leak into the JSON API -- pick only the fields the frontend actually uses.
+// The same limit is enforced by the web input and the backend. Counted in
+// UTF-16 code units, as JavaScript and Java both count string length.
+const MAX_TITLE_LENGTH = 500
+
 const serializeTodo = (todo: Todo) => ({
   id: todo.id,
   userId: todo.userId,
@@ -155,6 +159,10 @@ function buildApp(env: Env) {
       switch (err.code) {
         case Code.NotFound:
           return c.json({ error: 'Not Found' }, 404)
+        // The backend rejected the input (an unparseable id, a title that
+        // breaks its rule): the caller's mistake, not ours.
+        case Code.InvalidArgument:
+          return c.json({ error: 'Bad Request' }, 400)
         case Code.PermissionDenied:
           return c.json({ error: 'Permission Denied' }, 403)
         case Code.Unauthenticated:
@@ -174,8 +182,8 @@ function buildApp(env: Env) {
       }
     }
     // Only reached for ConnectError codes not handled above (i.e. genuinely
-    // unexpected ones, not the routine NotFound/PermissionDenied/Unauthenticated
-    // cases) and non-Connect errors -- both are worth Sentry's attention.
+    // unexpected ones, not the routine InvalidArgument/NotFound/PermissionDenied/
+    // Unauthenticated cases) and non-Connect errors -- both are worth Sentry's attention.
     Sentry.captureException(err, { extra: { requestId: c.var.requestId } })
     if (err instanceof ConnectError) {
       log.error('backend call failed', {
@@ -217,9 +225,23 @@ function buildApp(env: Env) {
   })
 
   app.post('/api/todos', async (c) => {
-    const { title } = await c.req.json<{ title: string }>()
-    if (!title || title.trim() === '') {
+    let body: unknown
+    try {
+      body = await c.req.json()
+    } catch {
+      return c.json({ error: 'Invalid JSON' }, 400)
+    }
+    const raw = (body as { title?: unknown } | null)?.title
+    const title = typeof raw === 'string' ? raw.trim() : ''
+    if (title === '') {
       return c.json({ error: 'Title is required' }, 400)
+    }
+    if (title.length > MAX_TITLE_LENGTH) {
+      return c.json({ error: `Title must be at most ${MAX_TITLE_LENGTH} characters` }, 400)
+    }
+    // Postgres text can't hold NUL.
+    if (title.includes('\u0000')) {
+      return c.json({ error: 'Title contains an invalid character' }, 400)
     }
     const { client, options } = getTodoClient(c.env.BACKEND_URL, c.var.accessToken, c.var.requestId)
     try {

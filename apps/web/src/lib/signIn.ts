@@ -9,15 +9,17 @@ const WINDOW_MS = 60_000
 /** Redirects to sign-in and returns true, or returns false if one just happened. */
 export function redirectToSignIn(): boolean {
   const now = Date.now()
-  let last = 0
   try {
-    last = Number(sessionStorage.getItem(KEY) ?? 0)
+    const last = Number(sessionStorage.getItem(KEY) ?? 0)
+    if (now - last < WINDOW_MS) {
+      return false
+    }
+    // Only a redirect starts the window. Writing on every call would keep
+    // pushing it forward, so a user retrying more often than once a minute
+    // would never be redirected again.
     sessionStorage.setItem(KEY, String(now))
   } catch {
     // Storage blocked (private mode, a sandboxed frame): redirect anyway, as before.
-  }
-  if (now - last < WINDOW_MS) {
-    return false
   }
   window.location.href = '/auth/login'
   return true

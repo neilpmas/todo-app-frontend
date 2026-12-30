@@ -226,6 +226,26 @@ describe('BFF Worker', () => {
       expect(response.status).toBe(404)
     })
 
+    it('PATCH /api/todos/:id returns 400 on InvalidArgument, not the unexpected-error path', async () => {
+      const completeTodo = vi.fn().mockRejectedValue(new ConnectError('Invalid todo id', Code.InvalidArgument))
+      vi.mocked(getTodoClient).mockReturnValue({
+        client: { completeTodo } as unknown as Client<typeof TodosService>,
+        options: { headers: { authorization: `Bearer ${accessToken}`, 'x-request-id': 'test' } },
+      })
+      // The unexpected-error path (Sentry plus log.error) logs through console.error.
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+      const request = new Request('https://test.example.com/api/todos/not-a-uuid', {
+        method: 'PATCH',
+        headers: { Cookie: `__Host-session=${sessionId}` },
+      })
+      const response = await worker.fetch(request, TEST_ENV, ctx)
+
+      expect(response.status).toBe(400)
+      expect(error).not.toHaveBeenCalled()
+      error.mockRestore()
+    })
+
     it('GET /api/todos returns 401 on Unauthenticated error', async () => {
       const getTodos = vi.fn().mockRejectedValue(new ConnectError('Unauthenticated', Code.Unauthenticated))
       vi.mocked(getTodoClient).mockReturnValue({
@@ -287,6 +307,48 @@ describe('BFF Worker', () => {
       const data = await response.json() as { title: string }
       expect(data.title).toBe('New Todo')
       expect(createTodo).toHaveBeenCalledWith({ title: 'New Todo' }, expect.anything())
+    })
+
+    it.each([
+      ['malformed JSON', '{"title":'],
+      ['a non-string title', JSON.stringify({ title: 42 })],
+      ['a null body', 'null'],
+      ['a blank title', JSON.stringify({ title: '   ' })],
+      ['a title over 500 characters', JSON.stringify({ title: 'x'.repeat(501) })],
+      ['a NUL character', JSON.stringify({ title: 'a\u0000b' })],
+    ])('POST /api/todos returns 400 for %s, without calling the backend', async (_name, body) => {
+      const createTodo = vi.fn()
+      vi.mocked(getTodoClient).mockReturnValue({
+        client: { createTodo } as unknown as Client<typeof TodosService>,
+        options: { headers: { authorization: `Bearer ${accessToken}`, 'x-request-id': 'test' } },
+      })
+      const request = new Request('https://test.example.com/api/todos', {
+        method: 'POST',
+        headers: { Cookie: `__Host-session=${sessionId}`, 'Content-Type': 'application/json' },
+        body,
+      })
+      const response = await worker.fetch(request, TEST_ENV, ctx)
+
+      expect(response.status).toBe(400)
+      expect(createTodo).not.toHaveBeenCalled()
+    })
+
+    it('POST /api/todos trims the title and accepts exactly 500 characters', async () => {
+      const createTodo = vi.fn().mockResolvedValue({ id: '3', title: 'x', createdAt: timestampFromDate(new Date('2024-01-02')) })
+      vi.mocked(getTodoClient).mockReturnValue({
+        client: { createTodo } as unknown as Client<typeof TodosService>,
+        options: { headers: { authorization: `Bearer ${accessToken}`, 'x-request-id': 'test' } },
+      })
+      const title = 'x'.repeat(500)
+      const request = new Request('https://test.example.com/api/todos', {
+        method: 'POST',
+        headers: { Cookie: `__Host-session=${sessionId}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: `  ${title}  ` }),
+      })
+      const response = await worker.fetch(request, TEST_ENV, ctx)
+
+      expect(response.status).toBe(201)
+      expect(createTodo).toHaveBeenCalledWith({ title }, expect.anything())
     })
 
     it('POST /api/todos returns 400 if title is missing', async () => {

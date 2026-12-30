@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { redirectToSignIn } from './signIn'
 
 describe('redirectToSignIn', () => {
@@ -32,5 +32,21 @@ describe('redirectToSignIn', () => {
     sessionStorage.setItem('signInRedirectAt', String(Date.now() - 61_000))
 
     expect(redirectToSignIn()).toBe(true)
+  })
+  it('a blocked call does not push the window forward (A3)', () => {
+    vi.useFakeTimers()
+    try {
+      redirectToSignIn()
+      vi.advanceTimersByTime(40_000)
+      expect(redirectToSignIn()).toBe(false)
+      vi.advanceTimersByTime(21_000)
+      window.location.href = ''
+
+      // 61 s after the redirect, though only 21 s after the blocked call.
+      expect(redirectToSignIn()).toBe(true)
+      expect(window.location.href).toBe('/auth/login')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
