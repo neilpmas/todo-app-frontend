@@ -15,7 +15,7 @@
     "@sentry/cloudflare": "^11.28.0",
     "@template/proto": "*",
     "bezzie": "^1.8.1",
-    "hono": "^5.0.2"
+    "hono": "^5.0.6"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.13.0",
